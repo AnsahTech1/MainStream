@@ -1,0 +1,549 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phase 3: Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && isVerifiedEmail();
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'ansaharinus20@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasStaffBinding() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.audience == 'STAFF';
+    }
+
+    function callerRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isClinicalStaff() {
+      return hasStaffBinding() &&
+        callerRole() in ['TRIAGE_NURSE', 'WARD_NURSE', 'GENERAL_DOCTOR', 'SPECIALIST', 'MANAGEMENT'];
+    }
+
+    function isReceptionOrManagement() {
+      return hasStaffBinding() && callerRole() in ['RECEPTION', 'MANAGEMENT'];
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Phase 2 / Pillar 2)
+    // -------------------------------------------------------------------------
+    function isValidUserBinding(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'audience', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'audience', 'staff_id', 'role', 'patient_mrn', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isNonEmptyString(data.email, 3, 160) &&
+        isNonEmptyString(data.displayName, 1, 120) &&
+        data.audience in ['STAFF', 'PATIENT'] &&
+        (!('staff_id' in data) || isNonEmptyString(data.staff_id, 0, 64)) &&
+        (!('role' in data) || data.role in ['RECEPTION', 'TRIAGE_NURSE', 'WARD_NURSE', 'GENERAL_DOCTOR', 'SPECIALIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'MANAGEMENT']) &&
+        (!('patient_mrn' in data) || isNonEmptyString(data.patient_mrn, 0, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isNonEmptyString(data.email, 3, 160) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidWard(data) {
+      return data.keys().hasAll(['ward_id', 'name', 'department_type', 'demographic_rule', 'min_age', 'max_age', 'daily_bed_rate_cents', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['ward_id', 'name', 'department_type', 'demographic_rule', 'min_age', 'max_age', 'daily_bed_rate_cents', 'active', 'createdAt']) &&
+        isValidId(data.ward_id) &&
+        isNonEmptyString(data.name, 2, 120) &&
+        isNonEmptyString(data.department_type, 2, 64) &&
+        data.demographic_rule in ['ANY', 'MALE_ONLY', 'FEMALE_ONLY', 'MATERNITY', 'PEDIATRIC'] &&
+        data.min_age is int && data.min_age >= 0 && data.min_age <= 150 &&
+        data.max_age is int && data.max_age >= data.min_age && data.max_age <= 150 &&
+        data.daily_bed_rate_cents is int && data.daily_bed_rate_cents >= 0 &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['staff_id', 'employee_code', 'email', 'full_name', 'role', 'assigned_ward_id', 'is_float_nurse', 'active', 'supervisor_uid', 'createdAt']) &&
+        data.keys().hasOnly(['staff_id', 'employee_code', 'email', 'full_name', 'role', 'specialty', 'assigned_ward_id', 'is_float_nurse', 'active', 'auth_uid', 'supervisor_uid', 'createdAt']) &&
+        isValidId(data.staff_id) &&
+        isNonEmptyString(data.employee_code, 2, 32) &&
+        isNonEmptyString(data.email, 3, 160) &&
+        isNonEmptyString(data.full_name, 2, 120) &&
+        data.role in ['RECEPTION', 'TRIAGE_NURSE', 'WARD_NURSE', 'GENERAL_DOCTOR', 'SPECIALIST', 'LAB_TECH', 'PHARMACIST', 'BILLING', 'MANAGEMENT'] &&
+        (!('specialty' in data) || isNonEmptyString(data.specialty, 0, 80)) &&
+        isValidId(data.assigned_ward_id) &&
+        data.is_float_nurse is bool &&
+        data.active is bool &&
+        (!('auth_uid' in data) || isNonEmptyString(data.auth_uid, 0, 128)) &&
+        isValidId(data.supervisor_uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidShiftTemplate(data) {
+      return data.keys().hasAll(['template_id', 'name', 'shift_type', 'start_time_hhmm', 'end_time_hhmm', 'duration_minutes', 'min_rest_hours_after', 'is_night_shift', 'created_by_uid', 'createdAt']) &&
+        data.keys().hasOnly(['template_id', 'name', 'shift_type', 'start_time_hhmm', 'end_time_hhmm', 'duration_minutes', 'min_rest_hours_after', 'is_night_shift', 'created_by_uid', 'createdAt']) &&
+        isValidId(data.template_id) &&
+        isNonEmptyString(data.name, 3, 120) &&
+        data.shift_type in ['DAY', 'EVENING', 'NIGHT', 'ON_CALL'] &&
+        data.start_time_hhmm is string && data.start_time_hhmm.size() == 5 && data.start_time_hhmm.matches('^\\d{2}:\\d{2}$') &&
+        data.end_time_hhmm is string && data.end_time_hhmm.size() == 5 && data.end_time_hhmm.matches('^\\d{2}:\\d{2}$') &&
+        data.duration_minutes is int && data.duration_minutes >= 60 && data.duration_minutes <= 1440 &&
+        data.min_rest_hours_after is int && data.min_rest_hours_after >= 4 && data.min_rest_hours_after <= 48 &&
+        data.is_night_shift is bool &&
+        isValidId(data.created_by_uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidShiftRoster(data) {
+      return data.keys().hasAll(['roster_id', 'staff_id', 'ward_id', 'shift_start', 'shift_end', 'is_on_call', 'is_float_assignment', 'priority', 'assignment_status', 'supervisor_uid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['roster_id', 'staff_id', 'staff_uid', 'ward_id', 'template_id', 'shift_start', 'shift_end', 'is_on_call', 'is_float_assignment', 'priority', 'assignment_status', 'supervisor_uid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.roster_id) &&
+        isValidId(data.staff_id) &&
+        (!('staff_uid' in data) || isNonEmptyString(data.staff_uid, 0, 128)) &&
+        isValidId(data.ward_id) &&
+        (!('template_id' in data) || isNonEmptyString(data.template_id, 0, 64)) &&
+        isNonEmptyString(data.shift_start, 10, 40) &&
+        isNonEmptyString(data.shift_end, 10, 40) &&
+        data.shift_end > data.shift_start &&
+        data.is_on_call is bool &&
+        data.is_float_assignment is bool &&
+        data.priority is int && data.priority >= 1 && data.priority <= 10 &&
+        data.assignment_status in ['SCHEDULED', 'ACTIVE', 'COMPLETED', 'CANCELLED'] &&
+        isValidId(data.supervisor_uid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOnCallChain(data) {
+      return data.keys().hasAll(['chain_id', 'specialty', 'staff_id', 'priority', 'effective_start', 'effective_end', 'active', 'supervisor_uid', 'createdAt']) &&
+        data.keys().hasOnly(['chain_id', 'specialty', 'ward_id', 'staff_id', 'staff_uid', 'priority', 'effective_start', 'effective_end', 'roster_id', 'active', 'supervisor_uid', 'createdAt']) &&
+        isValidId(data.chain_id) &&
+        isNonEmptyString(data.specialty, 2, 80) &&
+        (!('ward_id' in data) || isNonEmptyString(data.ward_id, 0, 64)) &&
+        isValidId(data.staff_id) &&
+        (!('staff_uid' in data) || isNonEmptyString(data.staff_uid, 0, 128)) &&
+        data.priority is int && data.priority >= 1 && data.priority <= 5 &&
+        isNonEmptyString(data.effective_start, 10, 40) &&
+        isNonEmptyString(data.effective_end, 10, 40) &&
+        data.effective_end > data.effective_start &&
+        (!('roster_id' in data) || isNonEmptyString(data.roster_id, 0, 64)) &&
+        data.active is bool &&
+        isValidId(data.supervisor_uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRosterPolicy(data) {
+      return data.keys().hasAll(['policy_key', 'policy_value', 'description', 'updatedAt']) &&
+        data.keys().hasOnly(['policy_key', 'policy_value', 'description', 'updatedAt']) &&
+        isValidId(data.policy_key) &&
+        data.policy_value is int && data.policy_value >= 1 && data.policy_value <= 10000 &&
+        isNonEmptyString(data.description, 4, 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPatient(data) {
+      return data.keys().hasAll(['mrn', 'full_name', 'dob', 'sex', 'phone', 'allergies', 'verified', 'care_team_uids', 'supervisor_uid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['mrn', 'full_name', 'dob', 'sex', 'blood_group', 'phone', 'allergies', 'verified', 'verified_by_staff_id', 'verified_at', 'assigned_ward_id', 'chart_summary', 'portal_uid', 'care_team_uids', 'supervisor_uid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.mrn) &&
+        isNonEmptyString(data.full_name, 2, 120) &&
+        data.dob is string && data.dob.size() == 10 && data.dob.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.sex in ['F', 'M', 'OTHER'] &&
+        (!('blood_group' in data) || isNonEmptyString(data.blood_group, 0, 10)) &&
+        isNonEmptyString(data.phone, 5, 32) &&
+        isNonEmptyString(data.allergies, 1, 240) &&
+        data.verified is bool &&
+        (!('verified_by_staff_id' in data) || isNonEmptyString(data.verified_by_staff_id, 0, 64)) &&
+        (!('verified_at' in data) || isNonEmptyString(data.verified_at, 0, 40)) &&
+        (!('assigned_ward_id' in data) || isNonEmptyString(data.assigned_ward_id, 0, 64)) &&
+        (!('chart_summary' in data) || isNonEmptyString(data.chart_summary, 0, 1000)) &&
+        (!('portal_uid' in data) || isNonEmptyString(data.portal_uid, 0, 128)) &&
+        data.care_team_uids is list && data.care_team_uids.size() <= 25 &&
+        (data.care_team_uids.size() == 0 || data.care_team_uids[0] is string) &&
+        isValidId(data.supervisor_uid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPatientPortalProfile(data) {
+      return data.keys().hasAll(['uid', 'mrn', 'full_name', 'dob', 'sex', 'phone', 'allergies', 'verified', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'mrn', 'full_name', 'dob', 'sex', 'blood_group', 'phone', 'allergies', 'verified', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.mrn) &&
+        isNonEmptyString(data.full_name, 2, 120) &&
+        data.dob is string && data.dob.size() == 10 && data.dob.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.sex in ['F', 'M', 'OTHER'] &&
+        (!('blood_group' in data) || isNonEmptyString(data.blood_group, 0, 10)) &&
+        isNonEmptyString(data.phone, 5, 32) &&
+        isNonEmptyString(data.allergies, 1, 240) &&
+        data.verified is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBreakGlassGrant(data) {
+      return data.keys().hasAll(['grant_id', 'staff_id', 'staff_uid', 'target_mrn', 'target_ward_id', 'reason', 'granted_at', 'expires_at', 'alert_status', 'request_correlation_id', 'supervisor_uid', 'createdAt']) &&
+        data.keys().hasOnly(['grant_id', 'staff_id', 'staff_uid', 'target_mrn', 'target_ward_id', 'reason', 'granted_at', 'expires_at', 'revoked_at', 'revoked_by_staff_id', 'revocation_reason', 'alert_status', 'alert_warning', 'request_correlation_id', 'supervisor_uid', 'createdAt']) &&
+        isValidId(data.grant_id) &&
+        isValidId(data.staff_id) &&
+        isValidId(data.staff_uid) &&
+        isValidId(data.target_mrn) &&
+        isValidId(data.target_ward_id) &&
+        isNonEmptyString(data.reason, 12, 500) &&
+        isNonEmptyString(data.granted_at, 10, 40) &&
+        isNonEmptyString(data.expires_at, 10, 40) &&
+        data.expires_at > data.granted_at &&
+        (!('revoked_at' in data) || isNonEmptyString(data.revoked_at, 0, 40)) &&
+        (!('revoked_by_staff_id' in data) || isNonEmptyString(data.revoked_by_staff_id, 0, 64)) &&
+        (!('revocation_reason' in data) || isNonEmptyString(data.revocation_reason, 0, 300)) &&
+        data.alert_status in ['DELIVERED', 'FAILED', 'PENDING'] &&
+        (!('alert_warning' in data) || isNonEmptyString(data.alert_warning, 0, 400)) &&
+        isNonEmptyString(data.request_correlation_id, 4, 80) &&
+        isValidId(data.supervisor_uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAlertDelivery(data) {
+      return data.keys().hasAll(['alert_id', 'grant_id', 'recipient_role', 'channel', 'delivery_status', 'attempted_at', 'staff_uid', 'supervisor_uid', 'createdAt']) &&
+        data.keys().hasOnly(['alert_id', 'grant_id', 'recipient_role', 'recipient_staff_id', 'channel', 'delivery_status', 'error_detail', 'attempted_at', 'acknowledged_at', 'acknowledged_by_staff_id', 'staff_uid', 'supervisor_uid', 'createdAt']) &&
+        isValidId(data.alert_id) &&
+        isValidId(data.grant_id) &&
+        isNonEmptyString(data.recipient_role, 2, 40) &&
+        (!('recipient_staff_id' in data) || isNonEmptyString(data.recipient_staff_id, 0, 64)) &&
+        isNonEmptyString(data.channel, 2, 64) &&
+        data.delivery_status in ['DELIVERED', 'FAILED', 'PENDING'] &&
+        (!('error_detail' in data) || isNonEmptyString(data.error_detail, 0, 400)) &&
+        isNonEmptyString(data.attempted_at, 10, 40) &&
+        (!('acknowledged_at' in data) || isNonEmptyString(data.acknowledged_at, 0, 40)) &&
+        (!('acknowledged_by_staff_id' in data) || isNonEmptyString(data.acknowledged_by_staff_id, 0, 64)) &&
+        isValidId(data.staff_uid) &&
+        isValidId(data.supervisor_uid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['audit_id', 'actor_type', 'actor_uid', 'action', 'emergency_override', 'outcome', 'timestamp', 'request_correlation_id', 'supervisor_uid']) &&
+        data.keys().hasOnly(['audit_id', 'actor_type', 'actor_uid', 'staff_id', 'patient_mrn', 'action', 'target_mrn', 'ward_id', 'emergency_override', 'break_glass_grant_id', 'reason', 'outcome', 'timestamp', 'request_correlation_id', 'supervisor_uid', 'metadata']) &&
+        isValidId(data.audit_id) &&
+        data.actor_type in ['STAFF', 'PATIENT', 'SYSTEM'] &&
+        isValidId(data.actor_uid) &&
+        (!('staff_id' in data) || isNonEmptyString(data.staff_id, 0, 64)) &&
+        (!('patient_mrn' in data) || isNonEmptyString(data.patient_mrn, 0, 64)) &&
+        isNonEmptyString(data.action, 2, 120) &&
+        (!('target_mrn' in data) || isNonEmptyString(data.target_mrn, 0, 64)) &&
+        (!('ward_id' in data) || isNonEmptyString(data.ward_id, 0, 64)) &&
+        data.emergency_override is bool &&
+        (!('break_glass_grant_id' in data) || isNonEmptyString(data.break_glass_grant_id, 0, 64)) &&
+        (!('reason' in data) || isNonEmptyString(data.reason, 0, 500)) &&
+        data.outcome in ['ALLOW', 'DENY', 'INFO', 'ERROR'] &&
+        data.timestamp is timestamp &&
+        isNonEmptyString(data.request_correlation_id, 4, 80) &&
+        isValidId(data.supervisor_uid) &&
+        (!('metadata' in data) || data.metadata is map);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Match Blocks
+    // -------------------------------------------------------------------------
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId) && isVerifiedUser() && isValidUserBinding(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().audience == 'PATIENT' && !('role' in incoming()) && !('staff_id' in incoming())) ||
+          (isOwner(userId) &&
+           incoming().audience == 'STAFF' &&
+           'staff_id' in incoming() &&
+           'role' in incoming() &&
+           exists(/databases/$(database)/documents/staff/$(incoming().staff_id)) &&
+           get(/databases/$(database)/documents/staff/$(incoming().staff_id)).data.email == request.auth.token.email &&
+           get(/databases/$(database)/documents/staff/$(incoming().staff_id)).data.role == incoming().role &&
+           get(/databases/$(database)/documents/staff/$(incoming().staff_id)).data.active == true)
+        );
+      allow update: if isValidId(userId) && isVerifiedUser() && isValidUserBinding(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(userId) && isBootstrappedAdmin() && isValidAdminRecord(incoming()) &&
+        incoming().uid == userId && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /departments_wards/{wardId} {
+      allow get: if isValidId(wardId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.active == true);
+      allow create: if isValidId(wardId) && isAdmin() && isValidWard(incoming()) &&
+        incoming().ward_id == wardId && incoming().createdAt == request.time;
+      allow update: if isValidId(wardId) && isAdmin() && isValidWard(incoming()) &&
+        incoming().ward_id == existing().ward_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'department_type', 'demographic_rule', 'min_age', 'max_age', 'daily_bed_rate_cents', 'active']);
+      allow delete: if false;
+    }
+
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && isVerifiedUser() && (
+        isAdmin() || existing().auth_uid == request.auth.uid || existing().email == request.auth.token.email
+      );
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.auth_uid == request.auth.uid ||
+        resource.data.supervisor_uid == request.auth.uid ||
+        resource.data.email == request.auth.token.email
+      );
+      allow create: if isValidId(staffId) && isAdmin() && isValidStaff(incoming()) &&
+        incoming().staff_id == staffId &&
+        exists(/databases/$(database)/documents/departments_wards/$(incoming().assigned_ward_id)) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(staffId) && isVerifiedUser() && isValidStaff(incoming()) &&
+        incoming().staff_id == existing().staff_id &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().email == request.auth.token.email &&
+           (!('auth_uid' in existing()) || existing().auth_uid == '') &&
+           incoming().auth_uid == request.auth.uid &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['auth_uid']))
+        );
+      allow delete: if false;
+    }
+
+    match /shift_templates/{templateId} {
+      allow get: if isValidId(templateId) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.duration_minutes > 0);
+      allow create: if isValidId(templateId) && isAdmin() && isValidShiftTemplate(incoming()) &&
+        incoming().template_id == templateId &&
+        incoming().created_by_uid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(templateId) && isAdmin() && isValidShiftTemplate(incoming()) &&
+        incoming().template_id == existing().template_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shift_type', 'start_time_hhmm', 'end_time_hhmm', 'duration_minutes', 'min_rest_hours_after', 'is_night_shift']);
+      allow delete: if false;
+    }
+
+    match /shift_rosters/{rosterId} {
+      allow get: if isValidId(rosterId) && isVerifiedUser() && (
+        isAdmin() || existing().staff_uid == request.auth.uid || hasStaffBinding()
+      );
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.staff_uid == request.auth.uid ||
+        resource.data.supervisor_uid == request.auth.uid
+      );
+      allow create: if isValidId(rosterId) && isAdmin() && isValidShiftRoster(incoming()) &&
+        incoming().roster_id == rosterId &&
+        exists(/databases/$(database)/documents/staff/$(incoming().staff_id)) &&
+        exists(/databases/$(database)/documents/departments_wards/$(incoming().ward_id)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(rosterId) && isAdmin() && isValidShiftRoster(incoming()) &&
+        existing().assignment_status != 'CANCELLED' &&
+        incoming().roster_id == existing().roster_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['staff_id', 'staff_uid', 'ward_id', 'template_id', 'shift_start', 'shift_end', 'is_on_call', 'is_float_assignment', 'priority', 'assignment_status', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /on_call_chains/{chainId} {
+      allow get: if isValidId(chainId) && isVerifiedUser() && (isAdmin() || hasStaffBinding());
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.active == true ||
+        resource.data.supervisor_uid == request.auth.uid
+      );
+      allow create: if isValidId(chainId) && isAdmin() && isValidOnCallChain(incoming()) &&
+        incoming().chain_id == chainId &&
+        exists(/databases/$(database)/documents/staff/$(incoming().staff_id)) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(chainId) && isAdmin() && isValidOnCallChain(incoming()) &&
+        incoming().chain_id == existing().chain_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'priority', 'effective_start', 'effective_end', 'ward_id']);
+      allow delete: if false;
+    }
+
+    match /roster_policies/{policyKey} {
+      allow get: if isValidId(policyKey) && isVerifiedUser();
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.policy_value >= 0);
+      allow create: if isValidId(policyKey) && isAdmin() && isValidRosterPolicy(incoming()) &&
+        incoming().policy_key == policyKey && incoming().updatedAt == request.time;
+      allow update: if isValidId(policyKey) && isAdmin() && isValidRosterPolicy(incoming()) &&
+        incoming().policy_key == existing().policy_key &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['policy_value', 'description', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /patients/{mrn} {
+      allow get: if isValidId(mrn) && isVerifiedUser() && (
+        isAdmin() || isClinicalStaff() || isReceptionOrManagement() || existing().portal_uid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.supervisor_uid == request.auth.uid ||
+        resource.data.portal_uid == request.auth.uid ||
+        request.auth.uid in resource.data.care_team_uids
+      );
+      allow create: if isValidId(mrn) && (isAdmin() || isReceptionOrManagement()) && isValidPatient(incoming()) &&
+        incoming().mrn == mrn &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(mrn) && isVerifiedUser() && isValidPatient(incoming()) &&
+        incoming().mrn == existing().mrn &&
+        incoming().dob == existing().dob &&
+        incoming().sex == existing().sex &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isClinicalStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['chart_summary', 'allergies', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /patient_portal_profiles/{uid} {
+      allow get: if isValidId(uid) && isVerifiedUser() && (isOwner(uid) || isAdmin());
+      allow list: if isVerifiedUser() && (isBootstrappedAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if isValidId(uid) && isAdmin() && isValidPatientPortalProfile(incoming()) &&
+        incoming().uid == uid && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isVerifiedUser() && isValidPatientPortalProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().mrn == existing().mrn &&
+        incoming().dob == existing().dob &&
+        incoming().sex == existing().sex &&
+        incoming().verified == existing().verified &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'allergies', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /break_glass_grants/{grantId} {
+      allow get: if isValidId(grantId) && isVerifiedUser() && (
+        isAdmin() || existing().staff_uid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.staff_uid == request.auth.uid ||
+        resource.data.supervisor_uid == request.auth.uid
+      );
+      allow create: if isValidId(grantId) && isVerifiedUser() && (isAdmin() || isClinicalStaff()) &&
+        isValidBreakGlassGrant(incoming()) &&
+        incoming().grant_id == grantId &&
+        incoming().staff_uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/patients/$(incoming().target_mrn)) &&
+        exists(/databases/$(database)/documents/departments_wards/$(incoming().target_ward_id)) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(grantId) && isAdmin() && isValidBreakGlassGrant(incoming()) &&
+        !('revoked_at' in existing()) &&
+        incoming().grant_id == existing().grant_id &&
+        incoming().staff_uid == existing().staff_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['revoked_at', 'revoked_by_staff_id', 'revocation_reason']);
+      allow delete: if false;
+    }
+
+    match /alert_deliveries/{alertId} {
+      allow get: if isValidId(alertId) && isVerifiedUser() && (
+        isAdmin() || existing().staff_uid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.staff_uid == request.auth.uid ||
+        resource.data.supervisor_uid == request.auth.uid
+      );
+      allow create: if isValidId(alertId) && isVerifiedUser() && (isAdmin() || isClinicalStaff()) &&
+        isValidAlertDelivery(incoming()) &&
+        incoming().alert_id == alertId &&
+        incoming().staff_uid == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/break_glass_grants/$(incoming().grant_id)) &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(alertId) && isAdmin() && isValidAlertDelivery(incoming()) &&
+        !('acknowledged_at' in existing()) &&
+        incoming().alert_id == existing().alert_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged_at', 'acknowledged_by_staff_id']);
+      allow delete: if false;
+    }
+
+    match /audit_logs/{auditId} {
+      allow get: if isValidId(auditId) && isVerifiedUser() && (
+        isAdmin() || existing().actor_uid == request.auth.uid
+      );
+      allow list: if isVerifiedUser() && (
+        isBootstrappedAdmin() ||
+        resource.data.actor_uid == request.auth.uid ||
+        resource.data.supervisor_uid == request.auth.uid
+      );
+      allow create: if isValidId(auditId) && isVerifiedUser() && isValidAuditLog(incoming()) &&
+        incoming().audit_id == auditId &&
+        incoming().actor_uid == request.auth.uid &&
+        incoming().timestamp == request.time;
+      // Strict append-only immutability at persistence layer
+      allow update, delete: if false;
+    }
+  }
+}

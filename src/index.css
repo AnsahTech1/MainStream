@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+:root {
+  --cc-navy: #111827;
+  --cc-blue: #0284C7;
+  --cc-bright-blue: #0EA5E9;
+  --cc-pale-blue: #EFF6FF;
+  --cc-slate-surface: #F8FAFC;
+  --cc-border-slate: #CBD5E1;
+  --cc-text-main: #1E293B;
+  --cc-text-muted: #64748B;
+  --cc-white: #FFFFFF;
+  --cc-success: #15803D;
+  --cc-warning: #B45309;
+  --cc-error: #B91C1C;
+
+  --cc-font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --cc-font-body: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --cc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--cc-slate-surface);
+    color: var(--cc-text-main);
+    font-family: var(--cc-font-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--cc-font-display);
+    color: var(--cc-text-main);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  input:not(:disabled),
+  textarea:not(:disabled) {
+    transition-property: color, background-color, border-color, opacity, box-shadow;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cc-bright-blue);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-mono-data {
+  font-family: var(--cc-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

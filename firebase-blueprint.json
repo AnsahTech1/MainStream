@@ -1,0 +1,328 @@
+{
+  "entities": {
+    "UserBinding": {
+      "title": "UserBinding",
+      "description": "Maps a Firebase Auth UID to a Clinic Care staff profile or patient portal account.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "audience": { "type": "string", "enum": ["STAFF", "PATIENT"] },
+        "staff_id": { "type": "string", "maxLength": 64 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "RECEPTION",
+            "TRIAGE_NURSE",
+            "WARD_NURSE",
+            "GENERAL_DOCTOR",
+            "SPECIALIST",
+            "LAB_TECH",
+            "PHARMACIST",
+            "BILLING",
+            "MANAGEMENT"
+          ]
+        },
+        "patient_mrn": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "audience", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Explicit Firestore admin authorization record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "DepartmentWard": {
+      "title": "DepartmentWard",
+      "description": "Hospital ward or department with demographic admission rule and bed rate.",
+      "type": "object",
+      "properties": {
+        "ward_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "department_type": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "demographic_rule": { "type": "string", "enum": ["ANY", "MALE_ONLY", "FEMALE_ONLY", "MATERNITY", "PEDIATRIC"] },
+        "min_age": { "type": "number" },
+        "max_age": { "type": "number" },
+        "daily_bed_rate_cents": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ward_id", "name", "department_type", "demographic_rule", "min_age", "max_age", "daily_bed_rate_cents", "active", "createdAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Internal hospital staff profile with role, specialty, home ward, and float-pool flag.",
+      "type": "object",
+      "properties": {
+        "staff_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employee_code": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "full_name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "RECEPTION",
+            "TRIAGE_NURSE",
+            "WARD_NURSE",
+            "GENERAL_DOCTOR",
+            "SPECIALIST",
+            "LAB_TECH",
+            "PHARMACIST",
+            "BILLING",
+            "MANAGEMENT"
+          ]
+        },
+        "specialty": { "type": "string", "maxLength": 80 },
+        "assigned_ward_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "is_float_nurse": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "auth_uid": { "type": "string", "maxLength": 128 },
+        "supervisor_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staff_id", "employee_code", "email", "full_name", "role", "assigned_ward_id", "is_float_nurse", "active", "supervisor_uid", "createdAt"]
+    },
+    "ShiftTemplate": {
+      "title": "ShiftTemplate",
+      "description": "Reusable shift schedule template with rest and night-shift fatigue parameters.",
+      "type": "object",
+      "properties": {
+        "template_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "shift_type": { "type": "string", "enum": ["DAY", "EVENING", "NIGHT", "ON_CALL"] },
+        "start_time_hhmm": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" },
+        "end_time_hhmm": { "type": "string", "pattern": "^\\d{2}:\\d{2}$" },
+        "duration_minutes": { "type": "number" },
+        "min_rest_hours_after": { "type": "number" },
+        "is_night_shift": { "type": "boolean" },
+        "created_by_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["template_id", "name", "shift_type", "start_time_hhmm", "end_time_hhmm", "duration_minutes", "min_rest_hours_after", "is_night_shift", "created_by_uid", "createdAt"]
+    },
+    "ShiftRoster": {
+      "title": "ShiftRoster",
+      "description": "Scheduled or active shift assignment linking a staff member to a ward and time window.",
+      "type": "object",
+      "properties": {
+        "roster_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "staff_uid": { "type": "string", "maxLength": 128 },
+        "ward_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "template_id": { "type": "string", "maxLength": 64 },
+        "shift_start": { "type": "string", "maxLength": 40 },
+        "shift_end": { "type": "string", "maxLength": 40 },
+        "is_on_call": { "type": "boolean" },
+        "is_float_assignment": { "type": "boolean" },
+        "priority": { "type": "number" },
+        "assignment_status": { "type": "string", "enum": ["SCHEDULED", "ACTIVE", "COMPLETED", "CANCELLED"] },
+        "supervisor_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roster_id", "staff_id", "ward_id", "shift_start", "shift_end", "is_on_call", "is_float_assignment", "priority", "assignment_status", "supervisor_uid", "createdAt", "updatedAt"]
+    },
+    "OnCallChain": {
+      "title": "OnCallChain",
+      "description": "Primary and backup specialist on-call escalation schedule.",
+      "type": "object",
+      "properties": {
+        "chain_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "specialty": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "ward_id": { "type": "string", "maxLength": 64 },
+        "staff_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "staff_uid": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "number" },
+        "effective_start": { "type": "string", "maxLength": 40 },
+        "effective_end": { "type": "string", "maxLength": 40 },
+        "roster_id": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "supervisor_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chain_id", "specialty", "staff_id", "priority", "effective_start", "effective_end", "active", "supervisor_uid", "createdAt"]
+    },
+    "RosterPolicy": {
+      "title": "RosterPolicy",
+      "description": "Global workforce rest and night-shift policy setting.",
+      "type": "object",
+      "properties": {
+        "policy_key": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "policy_value": { "type": "number" },
+        "description": { "type": "string", "minLength": 4, "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["policy_key", "policy_value", "description", "updatedAt"]
+    },
+    "PatientRecord": {
+      "title": "PatientRecord",
+      "description": "Verified clinical patient record with demographic fields and ward placement.",
+      "type": "object",
+      "properties": {
+        "mrn": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "full_name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dob": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "sex": { "type": "string", "enum": ["F", "M", "OTHER"] },
+        "blood_group": { "type": "string", "maxLength": 10 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "allergies": { "type": "string", "maxLength": 240 },
+        "verified": { "type": "boolean" },
+        "verified_by_staff_id": { "type": "string", "maxLength": 64 },
+        "verified_at": { "type": "string", "maxLength": 40 },
+        "assigned_ward_id": { "type": "string", "maxLength": 64 },
+        "chart_summary": { "type": "string", "maxLength": 1000 },
+        "portal_uid": { "type": "string", "maxLength": 128 },
+        "supervisor_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mrn", "full_name", "dob", "sex", "phone", "allergies", "verified", "supervisor_uid", "createdAt", "updatedAt"]
+    },
+    "PatientPortalProfile": {
+      "title": "PatientPortalProfile",
+      "description": "Isolated external patient portal self-service profile keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mrn": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "full_name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "dob": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "sex": { "type": "string", "enum": ["F", "M", "OTHER"] },
+        "blood_group": { "type": "string", "maxLength": 10 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "allergies": { "type": "string", "maxLength": 240 },
+        "verified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "mrn", "full_name", "dob", "sex", "phone", "allergies", "verified", "updatedAt"]
+    },
+    "BreakGlassGrant": {
+      "title": "BreakGlassGrant",
+      "description": "Scoped, time-limited emergency override grant with supervisor alert status.",
+      "type": "object",
+      "properties": {
+        "grant_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staff_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "staff_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "target_mrn": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "target_ward_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "reason": { "type": "string", "minLength": 12, "maxLength": 500 },
+        "granted_at": { "type": "string", "maxLength": 40 },
+        "expires_at": { "type": "string", "maxLength": 40 },
+        "revoked_at": { "type": "string", "maxLength": 40 },
+        "revoked_by_staff_id": { "type": "string", "maxLength": 64 },
+        "revocation_reason": { "type": "string", "maxLength": 300 },
+        "alert_status": { "type": "string", "enum": ["DELIVERED", "FAILED", "PENDING"] },
+        "alert_warning": { "type": "string", "maxLength": 400 },
+        "request_correlation_id": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["grant_id", "staff_id", "staff_uid", "target_mrn", "target_ward_id", "reason", "granted_at", "expires_at", "alert_status", "request_correlation_id", "createdAt"]
+    },
+    "AlertDelivery": {
+      "title": "AlertDelivery",
+      "description": "Supervisor Matron paging delivery record for break-glass emergency overrides.",
+      "type": "object",
+      "properties": {
+        "alert_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grant_id": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "recipient_role": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "recipient_staff_id": { "type": "string", "maxLength": 64 },
+        "channel": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "delivery_status": { "type": "string", "enum": ["DELIVERED", "FAILED", "PENDING"] },
+        "error_detail": { "type": "string", "maxLength": 400 },
+        "attempted_at": { "type": "string", "maxLength": 40 },
+        "acknowledged_at": { "type": "string", "maxLength": 40 },
+        "acknowledged_by_staff_id": { "type": "string", "maxLength": 64 },
+        "staff_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["alert_id", "grant_id", "recipient_role", "channel", "delivery_status", "attempted_at", "staff_uid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit log entry.",
+      "type": "object",
+      "properties": {
+        "audit_id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actor_type": { "type": "string", "enum": ["STAFF", "PATIENT", "SYSTEM"] },
+        "actor_uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staff_id": { "type": "string", "maxLength": 64 },
+        "patient_mrn": { "type": "string", "maxLength": 64 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "target_mrn": { "type": "string", "maxLength": 64 },
+        "ward_id": { "type": "string", "maxLength": 64 },
+        "emergency_override": { "type": "boolean" },
+        "break_glass_grant_id": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "outcome": { "type": "string", "enum": ["ALLOW", "DENY", "INFO", "ERROR"] },
+        "timestamp": { "type": "string", "format": "date-time" },
+        "request_correlation_id": { "type": "string", "minLength": 4, "maxLength": 80 }
+      },
+      "required": ["audit_id", "actor_type", "actor_uid", "action", "emergency_override", "outcome", "timestamp", "request_correlation_id"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserBinding" },
+      "description": "Authenticated user binding to staff or patient profile."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized clinical management admins."
+    },
+    "/departments_wards/{wardId}": {
+      "schema": { "$ref": "#/entities/DepartmentWard" },
+      "description": "Hospital wards and departments with demographic admission rules."
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Staff profiles with role, home ward, and float-pool eligibility."
+    },
+    "/shift_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/ShiftTemplate" },
+      "description": "Reusable shift templates."
+    },
+    "/shift_rosters/{rosterId}": {
+      "schema": { "$ref": "#/entities/ShiftRoster" },
+      "description": "Staff shift assignments and active shift windows."
+    },
+    "/on_call_chains/{chainId}": {
+      "schema": { "$ref": "#/entities/OnCallChain" },
+      "description": "Primary and backup specialist on-call escalation chains."
+    },
+    "/roster_policies/{policyKey}": {
+      "schema": { "$ref": "#/entities/RosterPolicy" },
+      "description": "Workforce minimum rest and night-shift limit policies."
+    },
+    "/patients/{mrn}": {
+      "schema": { "$ref": "#/entities/PatientRecord" },
+      "description": "Verified clinical patient records."
+    },
+    "/patient_portal_profiles/{uid}": {
+      "schema": { "$ref": "#/entities/PatientPortalProfile" },
+      "description": "Isolated external patient portal self-service profiles."
+    },
+    "/break_glass_grants/{grantId}": {
+      "schema": { "$ref": "#/entities/BreakGlassGrant" },
+      "description": "Time-limited break-glass emergency override grants."
+    },
+    "/alert_deliveries/{alertId}": {
+      "schema": { "$ref": "#/entities/AlertDelivery" },
+      "description": "Supervisor alert delivery and acknowledgement records."
+    },
+    "/audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only immutable audit log collection."
+    }
+  }
+}
